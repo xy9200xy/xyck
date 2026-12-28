@@ -163,7 +163,8 @@ label{font-size:.95rem;font-weight:500;color:#475569;margin-bottom:6px;display:b
 <script>
 (function(){
 'use strict';
-let batches=[],currentBatchId=null,currentIndex=0,isStarredOnly=false,isDictationMode=false,continuousReading=false,readAbortFlag=false,readTimeoutId=null,currentUtterance=null;
+let batches=[],currentBatchId=null,currentIndex=0,isStarredOnly=false,isDictationMode=false,continuousReading=false,readAbortFlag=false,readTimeoutId=null;
+let speakSeq=0;
 const STORAGE_KEY='wordCardBatches_v1';
 const pageInput=document.getElementById('pageInput'),pageStudy=document.getElementById('pageStudy');
 const inputTextarea=document.getElementById('inputTextarea'),previewArea=document.getElementById('previewArea');
@@ -182,7 +183,27 @@ confirmOk.addEventListener('click',()=>{if(confirmCallback)confirmCallback();hid
 function genId(){return Date.now().toString(36)+Math.random().toString(36).substr(2,6);}
 function formatDate(d){if(!d)return'—';const t=new Date(d);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')+' '+String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0');}
 function escapeHtml(t){if(!t)return'';return String(t).replace(/[&<>"]/g,m=>m==='&'?'&amp;':m==='<'?'&lt;':m==='>'?'&gt;':m==='"'?'&quot;':m);}
-function parseLine(line){line=line.trim();if(!line)return null;let phonetic='',meaning='',english='';const m=line.match(/^([^\/]+?)\s*\/([^\/]+)\/\s*(.*)$/);if(m){english=m[1].trim();phonetic='/'+m[2].trim()+'/';meaning=m[3].trim();}else{const ch=line.match(/[\u4e00-\u9fa5]/);if(ch){const idx=line.indexOf(ch[0]);english=line.slice(0,idx).trim();meaning=line.slice(idx).trim();}else{english=line;meaning='';}}if(!english)english=line;english=english.replace(/\s+/g,' ').trim();meaning=meaning.replace(/\s+/g,' ').trim();return{english,phonetic,meaning,starred:false,starredAt:null,lastStarredDate:null};}
+function parseLine(line){
+line=line.trim();if(!line)return null;
+let phonetic='',meaning='',english='';
+const m=line.match(/^([^\/]+?)\s*\/([^\/]+)\/\s*(.*)$/);
+if(m){english=m[1].trim();phonetic='/'+m[2].trim()+'/';meaning=m[3].trim();}
+else{
+  const ch=line.match(/[\u4e00-\u9fa5]/);
+  if(ch){
+    const idx=line.indexOf(ch[0]);
+    let left=line.slice(0,idx).trim();
+    meaning=line.slice(idx).trim();
+    const posMatch=left.match(/\s+(n\.|v\.|adj\.|adv\.|prep\.|conj\.|pron\.|num\.|art\.|int\.|vt\.|vi\.|abbr\.|pl\.)\s*$/i);
+    if(posMatch){meaning=posMatch[1]+' '+meaning;left=left.slice(0,left.length-posMatch[0].length).trim();}
+    english=left;
+  }else{english=line;meaning='';}
+}
+if(!english)english=line;
+english=english.replace(/\s+/g,' ').trim();
+meaning=meaning.replace(/\s+/g,' ').trim();
+return{english,phonetic,meaning,starred:false,starredAt:null,lastStarredDate:null};
+}
 function parseBatchText(text){const lines=text.split(/\r?\n/),words=[];for(const line of lines){const p=parseLine(line);if(p)words.push(p);}return words;}
 function deduplicateWords(words){const seen=new Set();return words.filter(w=>{const k=w.english.toLowerCase();if(seen.has(k))return false;seen.add(k);return true;});}
 function saveToStorage(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(batches));}catch(e){showToast('保存失败',true);}}
@@ -192,11 +213,32 @@ function touchCurrentBatch(){const b=getCurrentBatch();if(b){b.updatedAt=Date.no
 function getFilteredWords(){const b=getCurrentBatch();if(!b)return[];return isStarredOnly?b.words.filter(w=>w.starred):b.words;}
 function getCurrentWord(){const list=getFilteredWords();if(!list.length)return null;if(currentIndex<0)currentIndex=0;if(currentIndex>=list.length)currentIndex=list.length-1;return list[currentIndex];}
 function renderCard(){const batch=getCurrentBatch();if(!batch){wordEn.textContent='—';wordPhonetic.textContent='';wordMeaning.textContent='';progressText.textContent='0 / 0';starStatus.innerHTML='';batchNameDisplay.textContent='未选择批次';return;}batchNameDisplay.textContent=batch.name;const list=getFilteredWords();if(!list.length){wordEn.textContent='（空）';wordPhonetic.textContent='';wordMeaning.textContent='';progressText.textContent='0 / 0';starStatus.innerHTML='';return;}if(currentIndex>=list.length)currentIndex=list.length-1;const w=list[currentIndex];wordEn.textContent=w.english||'—';wordPhonetic.textContent=w.phonetic||'';wordMeaning.textContent=w.meaning||'（无释义）';progressText.textContent=(currentIndex+1)+' / '+list.length;starStatus.innerHTML=w.starred?'<span class="star-badge star-active">⭐ 重点</span>':'';const btnStar=document.getElementById('btnToggleStar');if(btnStar)btnStar.textContent=w.starred?'⭐ 取消重点':'⭐ 重点复习';if(isDictationMode){dictationArea.classList.remove('hidden');dictationInput.value='';dictationResult.classList.add('hidden');dictationInput.focus();}else dictationArea.classList.add('hidden');}
-function speakText(text,lang,callback){if(!window.speechSynthesis){showToast('当前浏览器不支持语音朗读',true);if(callback)callback();return;}window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=lang==='zh'?'zh-CN':'en-US';u.rate=.9;u.onend=()=>{if(callback)callback();};u.onerror=()=>{if(callback)callback();};currentUtterance=u;window.speechSynthesis.speak(u);}
-function speakBoth(word,callback){if(!word)return;const doZh=()=>{if(word.meaning)speakText(word.meaning,'zh',callback);else if(callback)callback();};speakText(word.english,'en',doZh);}
-function stopAllReading(){continuousReading=false;readAbortFlag=true;if(readTimeoutId){clearTimeout(readTimeoutId);readTimeoutId=null;}if(window.speechSynthesis)window.speechSynthesis.cancel();currentUtterance=null;const b=document.getElementById('btnStopRead');if(b)b.classList.remove('btn-stop-reading');}
-function startContinuousReading(fromStart){stopAllReading();const list=getFilteredWords();if(!list.length){showToast('没有可朗读的单词',true);return;}if(fromStart){currentIndex=0;renderCard();}const batch=getCurrentBatch();if(batch){batch.currentIndex=currentIndex;saveToStorage();}continuousReading=true;readAbortFlag=false;const b=document.getElementById('btnStopRead');if(b)b.classList.add('btn-stop-reading');readCurrentAndNext();}
-function readCurrentAndNext(){if(!continuousReading||readAbortFlag)return;const list=getFilteredWords();if(!list.length){stopAllReading();return;}if(currentIndex>=list.length){stopAllReading();showToast('朗读完毕');return;}const w=list[currentIndex];speakBoth(w,()=>{if(!continuousReading||readAbortFlag)return;readTimeoutId=setTimeout(()=>{if(!continuousReading||readAbortFlag)return;if(currentIndex<list.length-1){currentIndex++;renderCard();const b=getCurrentBatch();if(b){b.currentIndex=currentIndex;saveToStorage();}readCurrentAndNext();}else{stopAllReading();showToast('朗读完毕');}},1200);});}
+function speak(text,lang,cb){
+  if(!window.speechSynthesis){showToast('当前浏览器不支持语音朗读',true);if(cb)cb();return;}
+  const u=new SpeechSynthesisUtterance(text);
+  u.lang=lang==='zh'?'zh-CN':'en-US';
+  u.rate=.9;
+  u.onend=()=>{if(cb)cb();};
+  u.onerror=()=>{if(cb)cb();};
+  window.speechSynthesis.speak(u);
+}
+function speakWordOnce(word,cb){
+  if(!word){if(cb)cb();return;}
+  const mySeq=++speakSeq;
+  window.speechSynthesis.cancel();
+  speak(word.english,'en',()=>{
+    if(mySeq!==speakSeq)return;
+    if(word.meaning){
+      speak(word.meaning,'zh',()=>{
+        if(mySeq!==speakSeq)return;
+        if(cb)cb();
+      });
+    }else{if(cb)cb();}
+  });
+}
+function stopAllReading(){continuousReading=false;readAbortFlag=true;speakSeq++;if(readTimeoutId){clearTimeout(readTimeoutId);readTimeoutId=null;}if(window.speechSynthesis)window.speechSynthesis.cancel();const b=document.getElementById('btnStopRead');if(b)b.classList.remove('btn-stop-reading');}
+function startContinuousReading(fromStart){stopAllReading();const list=getFilteredWords();if(!list.length){showToast('没有可朗读的单词',true);return;}if(fromStart){currentIndex=0;renderCard();}const batch=getCurrentBatch();if(batch){batch.currentIndex=currentIndex;saveToStorage();}continuousReading=true;readAbortFlag=false;const b=document.getElementById('btnStopRead');if(b)b.classList.add('btn-stop-reading');readNext();}
+function readNext(){if(!continuousReading||readAbortFlag)return;const list=getFilteredWords();if(!list.length){stopAllReading();return;}if(currentIndex>=list.length){stopAllReading();showToast('朗读完毕');return;}const w=list[currentIndex];speakWordOnce(w,()=>{if(!continuousReading||readAbortFlag)return;readTimeoutId=setTimeout(()=>{if(!continuousReading||readAbortFlag)return;if(currentIndex<list.length-1){currentIndex++;renderCard();const b=getCurrentBatch();if(b){b.currentIndex=currentIndex;saveToStorage();}readNext();}else{stopAllReading();showToast('朗读完毕');}},1200);});}
 function showInputPage(){stopAllReading();pageInput.classList.add('active');pageStudy.classList.remove('active');renderHistory();isDictationMode=false;dictationArea.classList.add('hidden');}
 function showStudyPage(){pageInput.classList.remove('active');pageStudy.classList.add('active');renderCard();}
 function renderHistory(){if(!batches.length){historyList.innerHTML='<p class="text-small">暂无历史词库，请先录入。</p>';return;}let html='';batches.slice().reverse().forEach(b=>{const sc=b.words.filter(w=>w.starred).length;html+=`<div class="history-item"><div class="flex-between"><strong>${escapeHtml(b.name)}</strong><span class="text-small">${b.words.length} 词 · ${sc} 重点</span></div><div class="history-meta"><span>📅 创建: ${formatDate(b.createdAt)}</span><span>🔄 更新: ${formatDate(b.updatedAt)}</span></div><div class="history-actions"><button class="btn btn-primary btn-sm" data-action="continue" data-id="${b.id}">继续学习</button><button class="btn btn-outline btn-sm" data-action="export" data-id="${b.id}">导出</button><button class="btn btn-danger btn-sm" data-action="delete" data-id="${b.id}">删除</button></div></div>`;});historyList.innerHTML=html;historyList.querySelectorAll('button[data-action]').forEach(btn=>{btn.addEventListener('click',()=>{const a=btn.dataset.action,id=btn.dataset.id;if(a==='continue'){const b=batches.find(x=>x.id===id);if(b){currentBatchId=id;currentIndex=b.currentIndex||0;isStarredOnly=false;isDictationMode=false;stopAllReading();showStudyPage();showToast('已切换到「'+b.name+'」');}}else if(a==='export'){const b=batches.find(x=>x.id===id);if(b)exportBatchTxt(b);}else if(a==='delete'){const b=batches.find(x=>x.id===id);showConfirm('删除批次','确定要删除「'+(b?b.name:'')+'」吗？此操作不可恢复。',()=>{batches=batches.filter(x=>x.id!==id);if(currentBatchId===id){currentBatchId=null;currentIndex=0;}saveToStorage();renderHistory();showToast('已删除');});}});});}
@@ -212,25 +254,24 @@ document.getElementById('btnClearInput').addEventListener('click',()=>{inputText
 document.getElementById('btnParsePreview').addEventListener('click',()=>{const text=inputTextarea.value;if(!text.trim()){previewArea.classList.add('hidden');return;}const words=deduplicateWords(parseBatchText(text));if(!words.length){previewArea.classList.add('hidden');showToast('未识别到有效单词',true);return;}previewArea.innerHTML=words.map(w=>'<div class="word-item"><strong>'+escapeHtml(w.english)+'</strong> '+escapeHtml(w.phonetic)+' '+escapeHtml(w.meaning)+'</div>').join('');previewArea.classList.remove('hidden');showToast('解析到 '+words.length+' 个单词');});
 document.getElementById('btnUploadImage').addEventListener('click',()=>document.getElementById('imageUpload').click());
 document.getElementById('imageUpload').addEventListener('change',e=>{if(e.target.files[0]){showToast('图片已选择。本页不做离线 OCR，请把照片发给 AI 识别后粘贴文字。',true);e.target.value='';}});
-document.getElementById('btnNewBatch').addEventListener('click',()=>{const text=inputTextarea.value;if(!text.trim()){showToast('请输入单词内容',true);return;}const words=deduplicateWords(parseBatchText(text));if(!words.length){showToast('没有有效的单词',true);return;}const batchName='批次_'+new Date().toLocaleDateString()+'_'+words.length+'词';const nb={id:genId(),name:batchName,createdAt:Date.now(),updatedAt:Date.now(),words,currentIndex:0};batches.push(nb);currentBatchId=nb.id;currentIndex=0;isStarredOnly=false;saveToStorage();showStudyPage();showToast('已创建「'+batchName+'」');setTimeout(()=>readCurrentWord(),300);});
+document.getElementById('btnNewBatch').addEventListener('click',()=>{const text=inputTextarea.value;if(!text.trim()){showToast('请输入单词内容',true);return;}const words=deduplicateWords(parseBatchText(text));if(!words.length){showToast('没有有效的单词',true);return;}const batchName='批次_'+new Date().toLocaleDateString()+'_'+words.length+'词';const nb={id:genId(),name:batchName,createdAt:Date.now(),updatedAt:Date.now(),words,currentIndex:0};batches.push(nb);currentBatchId=nb.id;currentIndex=0;isStarredOnly=false;saveToStorage();showStudyPage();showToast('已创建「'+batchName+'」');setTimeout(()=>{const w=getCurrentWord();if(w)speakWordOnce(w);},300);});
 document.getElementById('btnAppendBatch').addEventListener('click',()=>{const b=getCurrentBatch();if(!b){showToast('请先新建或选择一个批次',true);return;}const text=inputTextarea.value;if(!text.trim()){showToast('请输入要追加的单词',true);return;}const nw=parseBatchText(text);if(!nw.length){showToast('未识别到有效单词',true);return;}const set=new Set(b.words.map(w=>w.english.toLowerCase()));let added=0;nw.forEach(w=>{if(!set.has(w.english.toLowerCase())){b.words.push(w);set.add(w.english.toLowerCase());added++;}});if(!added){showToast('所有单词已存在，未追加',true);return;}b.updatedAt=Date.now();saveToStorage();showToast('追加了 '+added+' 个单词');if(pageStudy.classList.contains('active'))renderCard();});
 document.getElementById('btnBackToLibrary').addEventListener('click',()=>{stopAllReading();isDictationMode=false;dictationArea.classList.add('hidden');showInputPage();showToast('已返回词库');});
-function readCurrentWord(){const w=getCurrentWord();if(w)speakBoth(w);}
-document.getElementById('btnPrev').addEventListener('click',()=>{stopAllReading();const list=getFilteredWords();if(!list.length)return;currentIndex=currentIndex>0?currentIndex-1:list.length-1;renderCard();const b=getCurrentBatch();if(b){b.currentIndex=currentIndex;saveToStorage();}setTimeout(()=>readCurrentWord(),200);});
-document.getElementById('btnNext').addEventListener('click',()=>{stopAllReading();const list=getFilteredWords();if(!list.length)return;currentIndex=currentIndex<list.length-1?currentIndex+1:0;renderCard();const b=getCurrentBatch();if(b){b.currentIndex=currentIndex;saveToStorage();}setTimeout(()=>readCurrentWord(),200);});
-document.getElementById('btnShuffle').addEventListener('click',()=>{stopAllReading();const b=getCurrentBatch();if(!b||!b.words.length){showToast('没有单词可打乱',true);return;}const w=b.words;for(let i=w.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[w[i],w[j]]=[w[j],w[i]];}b.currentIndex=0;currentIndex=0;saveToStorage();renderCard();showToast('已随机打乱');setTimeout(()=>readCurrentWord(),200);});
-document.getElementById('btnRestart').addEventListener('click',()=>{stopAllReading();currentIndex=0;const b=getCurrentBatch();if(b){b.currentIndex=0;saveToStorage();}renderCard();showToast('已从头开始');setTimeout(()=>readCurrentWord(),200);});
+document.getElementById('btnPrev').addEventListener('click',()=>{stopAllReading();const list=getFilteredWords();if(!list.length)return;currentIndex=currentIndex>0?currentIndex-1:list.length-1;renderCard();const b=getCurrentBatch();if(b){b.currentIndex=currentIndex;saveToStorage();}setTimeout(()=>{const w=getCurrentWord();if(w)speakWordOnce(w);},200);});
+document.getElementById('btnNext').addEventListener('click',()=>{stopAllReading();const list=getFilteredWords();if(!list.length)return;currentIndex=currentIndex<list.length-1?currentIndex+1:0;renderCard();const b=getCurrentBatch();if(b){b.currentIndex=currentIndex;saveToStorage();}setTimeout(()=>{const w=getCurrentWord();if(w)speakWordOnce(w);},200);});
+document.getElementById('btnShuffle').addEventListener('click',()=>{stopAllReading();const b=getCurrentBatch();if(!b||!b.words.length){showToast('没有单词可打乱',true);return;}const w=b.words;for(let i=w.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[w[i],w[j]]=[w[j],w[i]];}b.currentIndex=0;currentIndex=0;saveToStorage();renderCard();showToast('已随机打乱');setTimeout(()=>{const cw=getCurrentWord();if(cw)speakWordOnce(cw);},200);});
+document.getElementById('btnRestart').addEventListener('click',()=>{stopAllReading();currentIndex=0;const b=getCurrentBatch();if(b){b.currentIndex=0;saveToStorage();}renderCard();showToast('已从头开始');setTimeout(()=>{const w=getCurrentWord();if(w)speakWordOnce(w);},200);});
 document.getElementById('btnStarredOnly').addEventListener('click',()=>{stopAllReading();isStarredOnly=!isStarredOnly;currentIndex=0;const list=getFilteredWords();if(!list.length&&isStarredOnly){showToast('没有重点词',true);isStarredOnly=false;}renderCard();showToast(isStarredOnly?'只显示重点词':'显示全部单词');});
 document.getElementById('btnContinuousRead').addEventListener('click',()=>{if(continuousReading){showToast('正在连续朗读中',true);return;}const list=getFilteredWords();if(!list.length){showToast('没有可朗读的单词',true);return;}startContinuousReading(false);});
 document.getElementById('btnReadFromStart').addEventListener('click',()=>{const list=getFilteredWords();if(!list.length){showToast('没有可朗读的单词',true);return;}startContinuousReading(true);});
 document.getElementById('btnStopRead').addEventListener('click',()=>{if(continuousReading){stopAllReading();showToast('已停止朗读');}});
-document.getElementById('btnDictationMode').addEventListener('click',()=>{stopAllReading();isDictationMode=true;dictationArea.classList.remove('hidden');dictationInput.value='';dictationResult.classList.add('hidden');dictationInput.focus();const w=getCurrentWord();if(w)speakText(w.english,'en');showToast('听写模式已开启');});
+document.getElementById('btnDictationMode').addEventListener('click',()=>{stopAllReading();isDictationMode=true;dictationArea.classList.remove('hidden');dictationInput.value='';dictationResult.classList.add('hidden');dictationInput.focus();const w=getCurrentWord();if(w)speak(w.english,'en');showToast('听写模式已开启');});
 document.getElementById('btnExitDictation').addEventListener('click',()=>{isDictationMode=false;dictationArea.classList.add('hidden');showToast('已退出听写模式');});
-document.getElementById('btnDictationPlay').addEventListener('click',()=>{const w=getCurrentWord();if(w)speakText(w.english,'en');});
+document.getElementById('btnDictationPlay').addEventListener('click',()=>{const w=getCurrentWord();if(w)speak(w.english,'en');});
 document.getElementById('btnDictationSubmit').addEventListener('click',()=>{const w=getCurrentWord();if(!w)return;const user=dictationInput.value.trim().toLowerCase(),correct=w.english.trim().toLowerCase();dictationResult.classList.remove('hidden');if(user===correct){dictationResult.className='dictation-result result-correct';dictationResult.textContent='✅ 正确！ '+w.english;}else{dictationResult.className='dictation-result result-wrong';dictationResult.textContent='❌ 错误。正确答案：'+w.english;}});
 document.getElementById('btnToggleStar').addEventListener('click',()=>{const w=getCurrentWord();if(!w)return;w.starred=!w.starred;if(w.starred){w.starredAt=Date.now();w.lastStarredDate=new Date().toISOString();}else{w.starredAt=null;w.lastStarredDate=null;}touchCurrentBatch();renderCard();showToast(w.starred?'已标记为重点':'已取消重点');});
-document.getElementById('btnSpeakEn').addEventListener('click',()=>{const w=getCurrentWord();if(w)speakText(w.english,'en');});
-document.getElementById('btnSpeakZh').addEventListener('click',()=>{const w=getCurrentWord();if(w&&w.meaning)speakText(w.meaning,'zh');});
+document.getElementById('btnSpeakEn').addEventListener('click',()=>{const w=getCurrentWord();if(w)speak(w.english,'en');});
+document.getElementById('btnSpeakZh').addEventListener('click',()=>{const w=getCurrentWord();if(w&&w.meaning)speak(w.meaning,'zh');});
 document.getElementById('btnExportCurrent').addEventListener('click',()=>{const b=getCurrentBatch();if(!b){showToast('请先选择一个批次',true);return;}exportBatchTxt(b);});
 document.getElementById('btnExportAll').addEventListener('click',exportAllBatches);
 document.getElementById('btnExportStarred').addEventListener('click',exportStarred);
